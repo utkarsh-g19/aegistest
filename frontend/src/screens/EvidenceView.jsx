@@ -75,7 +75,7 @@ function EvidenceDetailModal({ item, profile, onClose }) {
     let cancelled = false;
     api.evidence.get(item.id)
       .then((data) => { if (!cancelled) setFull(data.evidence ?? null); })
-      .catch(() => { if (!cancelled) setLoadError('Could not load the file for preview.'); });
+      .catch((error) => { if (!cancelled) setLoadError(error.message || 'Could not load the file for preview.'); });
     return () => { cancelled = true; };
   }, [item.id]);
 
@@ -100,20 +100,31 @@ function EvidenceDetailModal({ item, profile, onClose }) {
 function WatermarkedPreview({ file, profile, loadError }) {
   const canvasRef = useRef(null);
   const [pdfUrl, setPdfUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const isPdf = isPdfFile(file);
 
   useEffect(() => {
-    if (!file?.file_content || file.file_type !== 'application/pdf') {
+    setPreviewError('');
+    if (!file?.file_content || !isPdf) {
       setPdfUrl('');
       return undefined;
     }
-    const bytes = Uint8Array.from(atob(file.file_content), (character) => character.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    setPdfUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
+    try {
+      const bytes = decodeFileContent(file.file_content);
+      const header = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 1024)));
+      if (!header.includes('%PDF-')) throw new Error('The stored file does not contain a valid PDF header.');
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+      setPdfUrl(url);
+      return () => URL.revokeObjectURL(url);
+    } catch (error) {
+      setPdfUrl('');
+      setPreviewError(error.message || 'The PDF data could not be decoded.');
+      return undefined;
+    }
+  }, [file, isPdf]);
 
   useEffect(() => {
-    if (!file?.file_content || !file.file_type?.startsWith('image/')) return;
+    if (!file?.file_content || isPdf || !file.file_type?.startsWith('image/')) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -168,17 +179,26 @@ function WatermarkedPreview({ file, profile, loadError }) {
       URL.revokeObjectURL(url);
     };
     img.src = url;
-  }, [file, profile]);
+  }, [file, isPdf, profile]);
 
   if (loadError) return <div className="form-error"><X size={15} />{loadError}</div>;
   if (!file) return <div className="empty-state">Loading preview…</div>;
-  if (file.file_type === 'application/pdf') {
+  if (isPdf) {
+    if (!file.file_content) return <div className="form-error"><X size={15} />The PDF file data is missing from this evidence record.</div>;
+    if (previewError) return <div className="form-error"><X size={15} />{previewError}</div>;
+    if (!pdfUrl) return <div className="empty-state">Preparing the secure PDF preview…</div>;
     const viewerStamp = `Viewed by ${profile?.full_name || 'Unknown viewer'} • ID ${profile?.id?.slice(0, 8) || '—'} • ${new Date().toLocaleString()}`;
     return (
       <div className="pdf-preview">
-        <div className="pdf-preview-label"><FileText size={16} /> Secure document preview</div>
+        <div className="pdf-preview-label">
+          <FileText size={16} /> Secure document preview
+          <div className="pdf-preview-actions">
+            <a href={pdfUrl} target="_blank" rel="noreferrer">Open PDF</a>
+            <a href={pdfUrl} download={file.file_name}>Download</a>
+          </div>
+        </div>
         <div className="pdf-viewer-frame">
-          {pdfUrl && <iframe src={pdfUrl} title={`Preview of ${file.file_name}`} />}
+          <iframe src={pdfUrl} title={`Preview of ${file.file_name}`} />
           <div className="pdf-watermark" aria-hidden="true">
             {Array.from({ length: 18 }, (_, index) => <span key={index}>{viewerStamp}</span>)}
           </div>
@@ -199,6 +219,20 @@ function WatermarkedPreview({ file, profile, loadError }) {
     );
   }
   return <canvas ref={canvasRef} style={{ maxWidth: '100%', borderRadius: 8, display: 'block', margin: '0 0 16px' }} />;
+}
+
+function isPdfFile(file) {
+  return Boolean(file && (
+    file.file_type?.split(';')[0].trim().toLowerCase() === 'application/pdf'
+    || file.file_name?.toLowerCase().endsWith('.pdf')
+  ));
+}
+
+function decodeFileContent(content) {
+  const encoded = String(content).replace(/^data:[^,]*,/, '').replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  const base64 = encoded.padEnd(Math.ceil(encoded.length / 4) * 4, '=');
+  const binary = atob(base64);
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
 function UploadModal({ profile, onClose, onCreated }) {
