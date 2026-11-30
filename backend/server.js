@@ -16,6 +16,11 @@ import errorHandler from './middleware/errorHandler.js';
 const app = express();
 const PORT = process.env.BACKEND_PORT || process.env.PORT || 3001;
 
+// Vercel terminates the public connection at a reverse proxy. Trust that one
+// hop so Express and express-rate-limit derive req.ip from the forwarded client
+// address instead of treating every request as the same proxy.
+app.set('trust proxy', 1);
+
 // 1. HTTP Security Headers via Helmet
 app.use(
   helmet({
