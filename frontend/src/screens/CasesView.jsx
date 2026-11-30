@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowUpRight, ChevronDown, ChevronRight, LockKeyhole, Plus, Share2,
   ShieldCheck, SlidersHorizontal, X,
@@ -10,13 +10,25 @@ import { formatDate, titleCase } from '../lib/utils.js';
 export default function CasesView({ profile, search }) {
   const [cases, setCases] = useState([]);
   const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [selected, setSelected] = useState(null);
   const [filter, setFilter] = useState('all');
 
-  useEffect(() => {
-    api.cases.list().then((data) => setCases(data.cases ?? [])).catch((error) => setLoadError(error.message || 'Cases could not be loaded.'));
+  const loadCases = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const data = await api.cases.list();
+      setCases(Array.isArray(data.cases) ? data.cases : []);
+    } catch (error) {
+      setLoadError(error.message || 'Cases could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => { void loadCases(); }, [loadCases]);
 
   const filtered = cases.filter((item) =>
     (filter === 'all' || item.status === filter) &&
@@ -60,7 +72,13 @@ export default function CasesView({ profile, search }) {
             </div>
           </button>
         ))}
-        {!cases.length && <p className="empty-state">{loadError || 'No cases have been registered yet.'}</p>}
+        {loading && <p className="empty-state">Loading cases…</p>}
+        {!loading && !cases.length && (
+          <div className="empty-state">
+            <p>{loadError || 'No cases have been registered yet.'}</p>
+            {loadError && <button className="text-button" onClick={() => void loadCases()}>Try again</button>}
+          </div>
+        )}
       </div>
       {showCreate && (
         <CreateCaseModal profile={profile} onClose={() => setShowCreate(false)} onCreated={(record) => { setCases((current) => [record, ...current]); setShowCreate(false); }} />
