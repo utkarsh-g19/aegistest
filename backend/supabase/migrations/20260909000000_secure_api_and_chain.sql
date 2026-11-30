@@ -10,7 +10,9 @@ SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.profiles
-    WHERE id = auth.uid() AND role = ANY(allowed_roles)
+    -- Some deployed databases define profiles.role as the user_role enum,
+    -- while allowed_roles is text[]. Cast the enum before comparing.
+    WHERE id = auth.uid() AND role::text = ANY(allowed_roles)
   );
 $$;
 
