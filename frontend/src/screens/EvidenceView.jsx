@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  BadgeCheck, ChevronRight, FileCheck2, FileSearch, FileText,
+  BadgeCheck, FileCheck2, FileSearch, FileText,
   Hash, LockKeyhole, ShieldCheck, UploadCloud, X,
 } from 'lucide-react';
 import { PageHeading, StatusBadge, Modal } from '../components/Shared.jsx';
@@ -53,7 +53,7 @@ export default function EvidenceView({ profile, search }) {
               <div className="evidence-hash"><Hash size={14} /><span>{shortHash(item.current_hash)}</span><small>v{item.version_number}</small></div>
             </div>
             <div className="evidence-meta"><span>Added</span><strong>{formatDate(item.created_at)}</strong></div>
-            <button className="row-action" onClick={() => setSelected(item)} aria-label={`Open ${item.title}`}><ChevronRight size={17} /></button>
+            <button className="text-button evidence-view-button" onClick={() => setSelected(item)}><FileSearch size={15} /> View file</button>
           </div>
         ))}
         {!items.length && !loadError && <p className="empty-state">No evidence has been uploaded yet.</p>}
@@ -99,38 +99,38 @@ function EvidenceDetailModal({ item, profile, onClose }) {
 // valid forever — only what's drawn on screen carries the watermark.
 function WatermarkedPreview({ file, profile, loadError }) {
   const canvasRef = useRef(null);
-  const [pdfUrl, setPdfUrl] = useState('');
+  const [previewUrl, setPreviewUrl] = useState('');
   const [previewError, setPreviewError] = useState('');
   const isPdf = isPdfFile(file);
 
   useEffect(() => {
     setPreviewError('');
-    if (!file?.file_content || !isPdf) {
-      setPdfUrl('');
+    if (!file?.file_content) {
+      setPreviewUrl('');
       return undefined;
     }
     try {
       const bytes = decodeFileContent(file.file_content);
-      const header = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 1024)));
-      if (!header.includes('%PDF-')) throw new Error('The stored file does not contain a valid PDF header.');
-      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-      setPdfUrl(url);
+      if (isPdf) {
+        const header = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 1024)));
+        if (!header.includes('%PDF-')) throw new Error('The stored file does not contain a valid PDF header.');
+      }
+      const mimeType = getEvidenceMimeType(file);
+      const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+      setPreviewUrl(url);
       return () => URL.revokeObjectURL(url);
     } catch (error) {
-      setPdfUrl('');
+      setPreviewUrl('');
       setPreviewError(error.message || 'The PDF data could not be decoded.');
       return undefined;
     }
   }, [file, isPdf]);
 
   useEffect(() => {
-    if (!file?.file_content || isPdf || !file.file_type?.startsWith('image/')) return;
+    if (!file || !previewUrl || isPdf || !isImageFile(file)) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const bytes = Uint8Array.from(atob(file.file_content), (c) => c.charCodeAt(0));
-    const blob = new Blob([bytes], { type: file.file_type });
-    const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => {
       // Render at a higher internal resolution than the CSS display width so
@@ -176,29 +176,29 @@ function WatermarkedPreview({ file, profile, loadError }) {
       ctx.textAlign = 'left';
       ctx.fillText(stamp, padding, canvas.height - 10);
 
-      URL.revokeObjectURL(url);
     };
-    img.src = url;
-  }, [file, isPdf, profile]);
+    img.onerror = () => setPreviewError('The image data could not be decoded.');
+    img.src = previewUrl;
+  }, [file, isPdf, previewUrl, profile]);
 
   if (loadError) return <div className="form-error"><X size={15} />{loadError}</div>;
   if (!file) return <div className="empty-state">Loading preview…</div>;
   if (isPdf) {
     if (!file.file_content) return <div className="form-error"><X size={15} />The PDF file data is missing from this evidence record.</div>;
     if (previewError) return <div className="form-error"><X size={15} />{previewError}</div>;
-    if (!pdfUrl) return <div className="empty-state">Preparing the secure PDF preview…</div>;
+    if (!previewUrl) return <div className="empty-state">Preparing the secure PDF preview…</div>;
     const viewerStamp = `Viewed by ${profile?.full_name || 'Unknown viewer'} • ID ${profile?.id?.slice(0, 8) || '—'} • ${new Date().toLocaleString()}`;
     return (
       <div className="pdf-preview">
         <div className="pdf-preview-label">
           <FileText size={16} /> Secure document preview
           <div className="pdf-preview-actions">
-            <a href={pdfUrl} target="_blank" rel="noreferrer">Open PDF</a>
-            <a href={pdfUrl} download={file.file_name}>Download</a>
+            <a href={previewUrl} target="_blank" rel="noreferrer">Open PDF</a>
+            <a href={previewUrl} download={file.file_name}>Download</a>
           </div>
         </div>
         <div className="pdf-viewer-frame">
-          <iframe src={pdfUrl} title={`Preview of ${file.file_name}`} />
+          <iframe src={previewUrl} title={`Preview of ${file.file_name}`} />
           <div className="pdf-watermark" aria-hidden="true">
             {Array.from({ length: 18 }, (_, index) => <span key={index}>{viewerStamp}</span>)}
           </div>
@@ -207,18 +207,29 @@ function WatermarkedPreview({ file, profile, loadError }) {
       </div>
     );
   }
-  if (!file.file_type?.startsWith('image/')) {
+  if (!isImageFile(file)) {
     return (
       <div className="notice-box">
         <FileText size={17} />
         <div>
           <strong>Preview not available for this file type</strong>
           <p>Viewed by {profile?.full_name || 'Unknown'} (ID {profile?.id?.slice(0, 8) || '—'}) at {new Date().toLocaleString()} — this view has been logged.</p>
+          {previewUrl && <a href={previewUrl} download={file.file_name}>Download original file</a>}
         </div>
       </div>
     );
   }
-  return <canvas ref={canvasRef} style={{ maxWidth: '100%', borderRadius: 8, display: 'block', margin: '0 0 16px' }} />;
+  if (previewError) return <div className="form-error"><X size={15} />{previewError}</div>;
+  if (!previewUrl) return <div className="empty-state">Preparing the secure image preview…</div>;
+  return (
+    <div className="image-preview">
+      <div className="pdf-preview-actions">
+        <a href={previewUrl} target="_blank" rel="noreferrer">View file</a>
+        <a href={previewUrl} download={file.file_name}>Download</a>
+      </div>
+      <canvas ref={canvasRef} style={{ maxWidth: '100%', borderRadius: 8, display: 'block', margin: '0 0 16px' }} />
+    </div>
+  );
 }
 
 function isPdfFile(file) {
@@ -226,6 +237,24 @@ function isPdfFile(file) {
     file.file_type?.split(';')[0].trim().toLowerCase() === 'application/pdf'
     || file.file_name?.toLowerCase().endsWith('.pdf')
   ));
+}
+
+function isImageFile(file) {
+  return Boolean(file && (
+    file.file_type?.split(';')[0].trim().toLowerCase().startsWith('image/')
+    || /\.(png|jpe?g|gif|webp|bmp|tiff?)$/i.test(file.file_name || '')
+  ));
+}
+
+function getEvidenceMimeType(file) {
+  if (isPdfFile(file)) return 'application/pdf';
+  const storedType = file.file_type?.split(';')[0].trim().toLowerCase();
+  if (storedType && storedType !== 'application/octet-stream') return storedType;
+  const extensionType = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
+    webp: 'image/webp', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff',
+  }[(file.file_name || '').split('.').pop()?.toLowerCase()];
+  return extensionType || storedType || 'application/octet-stream';
 }
 
 function decodeFileContent(content) {
