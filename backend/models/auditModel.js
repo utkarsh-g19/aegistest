@@ -1,7 +1,13 @@
 import { supabase } from '../config/supabase.js';
 
 export async function getAllAuditLogs({ search } = {}) {
-  let query = supabase.from('audit_log').select('*').order('created_at', { ascending: false }).limit(200);
+  // Keep this list query explicit so unrelated schema additions do not change
+  // the API response shape used by the audit screen.
+  let query = supabase
+    .from('audit_log')
+    .select('id,user_id,user_name,user_role,action,resource_type,resource_id,resource_name,details,previous_chain_hash,chain_hash,created_at')
+    .order('created_at', { ascending: false })
+    .limit(200);
   if (search) query = query.or(`user_name.ilike.%${search}%,action.ilike.%${search}%,resource_name.ilike.%${search}%`);
   const { data, error } = await query;
   if (error) throw error;

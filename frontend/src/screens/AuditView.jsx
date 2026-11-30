@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Activity, Archive, BadgeCheck, ChevronRight, Clock3,
   Hash, ShieldCheck, SlidersHorizontal,
@@ -10,11 +10,23 @@ import { formatDate } from '../lib/utils.js';
 export default function AuditView({ search }) {
   const [logs, setLogs] = useState([]);
   const [loadError, setLoadError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
 
-  useEffect(() => {
-    api.audit.list().then((data) => setLogs(data.logs ?? [])).catch((error) => setLoadError(error.message));
+  const loadLogs = useCallback(async () => {
+    setLoading(true);
+    setLoadError('');
+    try {
+      const data = await api.audit.list();
+      setLogs(Array.isArray(data.logs) ? data.logs : []);
+    } catch (error) {
+      setLoadError(error.message || 'Unable to load audit entries.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => { void loadLogs(); }, [loadLogs]);
 
   function exportCsv() {
     const header = ['timestamp', 'user', 'role', 'action', 'resource', 'details', 'chain_hash'];
@@ -76,7 +88,13 @@ export default function AuditView({ search }) {
               <button className="row-action" onClick={() => setSelected(item)} aria-label="Open audit entry"><ChevronRight size={16} /></button>
             </div>
           ))}
-          {!logs.length && <p className="empty-state">{loadError || 'No audit entries are available.'}</p>}
+          {loading && <p className="empty-state">Loading audit entries…</p>}
+          {!loading && !logs.length && (
+            <div className="empty-state">
+              <p>{loadError || 'No audit entries are available.'}</p>
+              {loadError && <button className="text-button" onClick={() => void loadLogs()}>Try again</button>}
+            </div>
+          )}
         </div>
       </div>
       {selected && <AuditDetailModal item={selected} onClose={() => setSelected(null)} />}
