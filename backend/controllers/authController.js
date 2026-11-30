@@ -30,7 +30,7 @@ export async function postRequestAccess(req, res, next) {
     const targetRole = allowedRequested.includes(requestedRole) ? requestedRole : ROLES.INVESTIGATING_OFFICER;
 
     // Check duplicate pending
-    const existing = accessRequestModel.findPendingByEmail(officialEmail);
+    const existing = await accessRequestModel.findPendingByEmail(officialEmail);
     if (existing) {
       return res.status(409).json({
         success: false,
@@ -39,7 +39,7 @@ export async function postRequestAccess(req, res, next) {
     }
 
     const { data: existingProfile, error: profileLookupError } = await supabase
-      .from('profiles').select('id').eq('email', officialEmail).maybeSingle();
+      .from('profiles').select('id').eq('email', officialEmail.trim().toLowerCase()).maybeSingle();
     if (profileLookupError) throw profileLookupError;
     if (existingProfile) {
       return res.status(409).json({ success: false, error: { code: 'ACCOUNT_EXISTS', message: 'An account already exists for this email. Sign in instead.' } });
@@ -57,9 +57,9 @@ export async function postRequestAccess(req, res, next) {
     if (!account.user || account.user.identities?.length === 0) {
       return res.status(409).json({ success: false, error: { code: 'ACCOUNT_EXISTS', message: 'An account already exists for this email. Sign in instead.' } });
     }
-    setUserStatus(account.user.id, ACCOUNT_STATUSES.PENDING);
+    await setUserStatus(account.user.id, ACCOUNT_STATUSES.PENDING, account.user.email || officialEmail);
 
-    const requestRecord = accessRequestModel.createRequest({
+    const requestRecord = await accessRequestModel.createRequest({
       fullName,
       officialEmail,
       badgeNumber,
@@ -106,7 +106,7 @@ export async function postSignUp(req, res, next) {
 
     // Mark as pending until vetted by an administrator
     if (data.user) {
-      setUserStatus(data.user.id, ACCOUNT_STATUSES.PENDING);
+      await setUserStatus(data.user.id, ACCOUNT_STATUSES.PENDING, data.user.email || email);
     }
 
     res.status(201).json({

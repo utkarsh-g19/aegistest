@@ -3,14 +3,17 @@ export default function errorHandler(err, _req, res, _next) {
   const databasePolicyError = err.code === '42501';
   const invalidIdentifierError = err.code === '22P02';
   const duplicateRecordError = err.code === '23505';
+  const duplicateCaseNumber = duplicateRecordError && /case.*number/i.test(err.constraint || '');
   const isProduction = process.env.NODE_ENV === 'production';
   const status = databasePolicyError ? 503 : invalidIdentifierError ? 400 : duplicateRecordError ? 409 : (err.status || 500);
   const message = databasePolicyError
     ? 'The database access policy is incomplete. Apply the latest AEGIS database migration, then try again.'
     : invalidIdentifierError
       ? 'An invalid record identifier was supplied. Refresh the page and try again.'
-      : duplicateRecordError
+      : duplicateCaseNumber
         ? 'That case / FIR number already exists. Use a different number or open the existing case.'
+        : duplicateRecordError
+          ? 'A record with these details already exists. Check the submitted values and try again.'
       : status >= 500 && !isProduction
         ? err.message || 'The service could not complete this request.'
         : status >= 500

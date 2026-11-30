@@ -1,12 +1,12 @@
 import { supabase } from '../config/supabase.js';
 import * as accessRequestModel from '../models/accessRequestModel.js';
-import { setUserStatus, getUserStatus } from '../models/userStatusModel.js';
+import { getUserStatus } from '../models/userStatusModel.js';
 import * as auditModel from '../models/auditModel.js';
 import { ROLES, ACCOUNT_STATUSES } from '../authorization/roles.js';
 
 export async function getAccessRequests(req, res, next) {
   try {
-    const requests = accessRequestModel.getAllRequests();
+    const requests = await accessRequestModel.getAllRequests();
     res.json({ success: true, requests });
   } catch (err) {
     next(err);
@@ -19,7 +19,7 @@ export async function approveAccessRequest(req, res, next) {
     const { assignedRole, reviewNotes } = req.body;
     const ctx = req.userContext;
 
-    const requestRecord = accessRequestModel.getAllRequests().find((r) => r.id === id);
+    const requestRecord = (await accessRequestModel.getAllRequests()).find((r) => r.id === id);
     if (!requestRecord) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Access request not found.' } });
     }
@@ -34,28 +34,33 @@ export async function approveAccessRequest(req, res, next) {
     const finalRole = Object.values(ROLES).includes(assignedRole) ? assignedRole : requestRecord.requested_role;
 
     // Check if user already exists in profiles
-    const { data: existingProfile } = await supabase
+    const { data: existingProfile, error: profileLookupError } = await supabase
       .from('profiles')
       .select('*')
-      .eq('email', requestRecord.official_email)
+      .eq('email', requestRecord.official_email.trim().toLowerCase())
       .maybeSingle();
-
-    if (existingProfile) {
-      await supabase
-        .from('profiles')
-        .update({
-          role: finalRole,
-          department: requestRecord.department,
-          jurisdiction: requestRecord.jurisdiction,
-          badge_number: requestRecord.badge_number,
-          full_name: requestRecord.full_name,
-        })
-        .eq('id', existingProfile.id);
-
-      setUserStatus(existingProfile.id, ACCOUNT_STATUSES.ACTIVE);
+    if (profileLookupError) throw profileLookupError;
+    if (!existingProfile) {
+      return res.status(409).json({
+        success: false,
+        error: { code: 'PROFILE_NOT_FOUND', message: 'The applicant profile is missing. Ask the applicant to submit a new access request.' },
+      });
     }
 
-    const updated = accessRequestModel.updateRequest(id, {
+    const { error: profileUpdateError } = await supabase
+      .from('profiles')
+      .update({
+        role: finalRole,
+        status: ACCOUNT_STATUSES.ACTIVE,
+        department: requestRecord.department,
+        jurisdiction: requestRecord.jurisdiction,
+        badge_number: requestRecord.badge_number,
+        full_name: requestRecord.full_name,
+      })
+      .eq('id', existingProfile.id);
+    if (profileUpdateError) throw profileUpdateError;
+
+    const updated = await accessRequestModel.updateRequest(id, {
       status: 'approved',
       assigned_role: finalRole,
       reviewed_by: ctx.userId,
@@ -86,12 +91,12 @@ export async function rejectAccessRequest(req, res, next) {
     const { reviewNotes } = req.body;
     const ctx = req.userContext;
 
-    const requestRecord = accessRequestModel.getAllRequests().find((r) => r.id === id);
+    const requestRecord = (await accessRequestModel.getAllRequests()).find((r) => r.id === id);
     if (!requestRecord) {
       return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'Access request not found.' } });
     }
 
-    const updated = accessRequestModel.updateRequest(id, {
+    const updated = await accessRequestModel.updateRequest(id, {
       status: 'rejected',
       reviewed_by: ctx.userId,
       reviewed_at: new Date().toISOString(),
@@ -246,13 +251,16 @@ export async function patchUserStatus(req, res, next) {
       });
     }
 
-    setUserStatus(id, status);
-
-    const { data: profile } = await supabase
+    const { data: profile, error: profileError } = await supabase
       .from('profiles')
+      .update({ status })
       .select('*')
       .eq('id', id)
       .maybeSingle();
+    if (profileError) throw profileError;
+    if (!profile) {
+      return res.status(404).json({ success: false, error: { code: 'NOT_FOUND', message: 'User not found.' } });
+    }
 
     const actionName =
       status === ACCOUNT_STATUSES.SUSPENDED
